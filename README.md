@@ -88,7 +88,7 @@ curl http://127.0.0.1:8000/events
 
 HTTP handlers (`backend/main.py`), validation (`models.py`), risk rules (`risk.py`), and ingestion/state (`service.py`) are separate. MQTT ingestion reuses the same ingestion service.
 
-Risk events are persisted in MySQL using SQLAlchemy and PyMySQL. Only medium/high-risk samples are stored, matching the original coursework. Sensor and mobile latest state is still process-local: restarting clears that state and multiple workers have independent state. Run one worker. MQTT risk notifications are implemented; authentication and ML are not implemented yet.
+Risk events are persisted in MySQL using SQLAlchemy and PyMySQL. Only medium/high-risk samples are stored, matching the original coursework. Sensor and mobile latest state is still process-local: restarting clears that state and multiple workers have independent state. Run one worker. MQTT risk notifications are implemented; authentication is not implemented yet. Optional PyTorch pattern analysis is available separately.
 
 Configuration is read from `.env` (environment variables take precedence). `.env.example` contains local development credentials; do not use them for deployment. MySQL binds only to localhost port 3307 to avoid a local 3306 conflict. Credentials containing special characters must be URL-encoded in `DATABASE_URL`.
 
@@ -122,7 +122,7 @@ The default suite uses isolated temporary SQLite databases to test the repositor
 
 1. Improve delivery reliability (the backend is included in Compose).
 2. Web dashboard.
-3. An evaluated PyTorch experiment.
+3. Validate the optional PyTorch experiment on real sensor data.
 
 ## MQTT broker
 
@@ -299,3 +299,15 @@ only when `frontend/dist` exists. API URLs stay unchanged. `npm run build` runs
 strict type checking before bundling; `npm run typecheck` runs only type checking.
 Built files and `node_modules` are ignored; `package-lock.json` is tracked for
 reproducible installs. Rebuild after frontend source changes for FastAPI hosting.
+
+
+## Optional PyTorch anomaly detection
+
+A window-based autoencoder can analyze 16 consecutive sensor readings and expose
+an anomaly score separately from the rule-based risk level. It is trained and
+evaluated on synthetic time series, with independent train/validation/test
+sequences and a statistical baseline. No real-world detection accuracy is claimed.
+The base Docker setup keeps this feature disabled. See [the ML experiment guide](ml/README.md)
+for training, results, limitations, the time-series simulator, and the optional
+ML-enabled Docker Compose command. Scores are visible at `GET /anomalies` and in
+the dashboard when a trained model is explicitly enabled.

@@ -14,8 +14,9 @@ from backend.risk import evaluate_risk
 class MonitorService:
     """Latest device state in memory; risk history in the database."""
 
-    def __init__(self, repository: EventRepository):
+    def __init__(self, repository: EventRepository, detector=None):
         self.repository = repository
+        self.detector = detector
         self.alert_sink: Callable[[str, Alert], None] | None = None
         self._lock = RLock()
         self._devices: dict[str, DeviceState] = {}
@@ -28,6 +29,11 @@ class MonitorService:
             if risk != RiskLevel.LOW:
                 self.repository.save(state)
             self._devices[device_id] = state
+            if self.detector is not None:
+                try:
+                    self.detector.observe(state)
+                except Exception:
+                    logging.getLogger(__name__).exception("Anomaly inference failed for %s", device_id)
             recipients = list(self._mobiles.values())
         if risk != RiskLevel.LOW and self.alert_sink is not None:
             for mobile in recipients:
@@ -54,3 +60,10 @@ class MonitorService:
 
     def events(self) -> list[RiskEvent]:
         return self.repository.list()
+
+    def anomalies(self) -> dict:
+        with self._lock:
+            return {"enabled": self.detector is not None,
+                    "devices": {} if self.detector is None else {
+                        device: dict(result) for device, result in self.detector.results.items()
+                    }}

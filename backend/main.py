@@ -17,14 +17,20 @@ from backend.mqtt import MQTTIngestor
 DeviceID = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
-def create_app(database_url: str | None = None, mqtt_enabled: bool | None = None) -> FastAPI:
+def create_app(database_url: str | None = None, mqtt_enabled: bool | None = None,
+               anomaly_model_path: str | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         repository = EventRepository(database_url or configured_url())
         ingestor = None
         try:
             repository.initialize()
-            app.state.service = MonitorService(repository)
+            detector = None
+            model_path = anomaly_model_path or (os.getenv("ANOMALY_MODEL_PATH") if database_url is None else None)
+            if model_path:
+                from ml.detector import Detector
+                detector = Detector(model_path)
+            app.state.service = MonitorService(repository, detector)
             enabled = mqtt_enabled if mqtt_enabled is not None else (
                 database_url is None and os.getenv("MQTT_ENABLED", "true").lower() == "true"
             )
@@ -79,6 +85,10 @@ def create_app(database_url: str | None = None, mqtt_enabled: bool | None = None
     @app.get("/events", response_model=list[RiskEvent])
     def events():
         return app.state.service.events()
+
+    @app.get("/anomalies")
+    def anomalies():
+        return app.state.service.anomalies()
 
     return app
 

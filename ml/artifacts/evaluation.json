@@ -1,0 +1,62 @@
+{
+  "experiment": "synthetic-autoencoder-v1",
+  "torch_version": "2.15.0",
+  "seed": 42,
+  "window_size": 16,
+  "features": [
+    "temperature",
+    "smoke",
+    "gas",
+    "uv"
+  ],
+  "epochs": 100,
+  "split_seeds": {
+    "train": 101,
+    "validation": 202,
+    "test_normal": 303,
+    "test_spike": 404,
+    "test_drift": 505,
+    "test_stuck": 606
+  },
+  "counts": {
+    "train_normal": 1600,
+    "validation_normal": 400,
+    "test_normal": 400,
+    "test_each_anomaly": 200
+  },
+  "threshold_method": "99th percentile of normal validation MSE",
+  "threshold": 0.011319783516228199,
+  "confusion_matrix": {
+    "tp": 600,
+    "fp": 1,
+    "tn": 399,
+    "fn": 0
+  },
+  "precision": 0.9983361064891847,
+  "recall": 1.0,
+  "f1": 0.9991673605328892,
+  "false_positive_rate": 0.0025,
+  "baseline": {
+    "method": "maximum absolute feature z-score per window",
+    "threshold": 2.016313314437866,
+    "false_positive_rate": 0.005,
+    "recall_by_anomaly": {
+      "spike": 1.0,
+      "drift": 1.0,
+      "stuck": 0.005
+    }
+  },
+  "recall_by_anomaly": {
+    "spike": 1.0,
+    "drift": 1.0,
+    "stuck": 1.0
+  },
+  "limitations": [
+    "Synthetic data only; no real-world accuracy claim.",
+    "Train and test share the same generator family; this is an in-distribution benchmark.",
+    "Window-level metrics, not incident-level or streaming detection latency.",
+    "Stuck sensors may be missed when frozen values resemble normal behavior.",
+    "No risk classification or safety decisions are delegated to the model."
+  ],
+  "checkpoint_sha256": "e0d4512e5b7b575aba1019b2601b5cddb7d0c549e3f484cd025ab8e1672d1452"
+}

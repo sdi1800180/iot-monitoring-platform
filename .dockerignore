@@ -11,3 +11,4 @@ frontend/dist
 tests
 output
 tmp
+ml/artifacts/*.pt

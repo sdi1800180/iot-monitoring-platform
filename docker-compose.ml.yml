@@ -1,0 +1,11 @@
+# Train first: python -m ml.train
+# docker compose -f docker-compose.yml -f docker-compose.ml.yml up --build -d --wait
+services:
+  backend:
+    build:
+      args:
+        INSTALL_ML: "true"
+    environment:
+      ANOMALY_MODEL_PATH: /app/ml/artifacts/autoencoder.pt
+    volumes:
+      - ./ml/artifacts:/app/ml/artifacts:ro
