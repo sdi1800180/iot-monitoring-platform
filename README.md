@@ -1,6 +1,8 @@
 # skrFieldWatch
 
-Python reimplementation of a university environmental monitoring project originally built by a team using Java/Spring Boot and Android simulators.
+**skrFieldWatch** is an IoT environmental monitoring platform that demonstrates how sensor readings become risk events and user alerts. Simulated sensors publish temperature, smoke, gas, and UV readings over MQTT; a Python/FastAPI backend evaluates them against explicit risk rules, stores medium- and high-risk events in MySQL, and sends MQTT alerts to registered users with their distance from the reporting sensor. A React/TypeScript dashboard displays the latest readings, user locations, and event history, while Docker Compose brings up the application and its supporting services together.
+
+This project reimplements and extends a university team project originally built with Java/Spring Boot and Android simulators. It uses synthetic data and coursework risk rules to demonstrate the complete data flow; it is not a validated environmental safety system.
 
 ## Run with Docker Compose
 
