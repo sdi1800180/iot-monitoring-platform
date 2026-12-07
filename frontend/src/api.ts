@@ -1,0 +1,26 @@
+import { z } from 'zod';
+export const riskSchema = z.enum(['LOW_RISK', 'MEDIUM_RISK', 'HIGH_RISK']);
+const position = z.object({ id: z.string(), lat: z.number(), lon: z.number() });
+const device = position.extend({
+  smoke: z.number().nullable(), gas: z.number().nullable(), temperature: z.number().nullable(),
+  uv: z.number().nullable(), battery: z.number().nullable(), riskLevel: riskSchema, received_at: z.string().datetime({ offset: true }),
+});
+const event = z.object({ id: z.number(), device });
+const health = z.object({ status: z.string(), storage: z.string(), mqtt: z.string() });
+export type Risk = z.infer<typeof riskSchema>;
+export type Device = z.infer<typeof device>;
+export type RiskEvent = z.infer<typeof event>;
+export type Snapshot = { devices: Record<string, Device>; mobiles: Record<string, z.infer<typeof position>>; events: RiskEvent[]; health: z.infer<typeof health> };
+async function get<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<T> {
+  const response = await fetch(path, { signal, cache: 'no-store' });
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+  return schema.parse(await response.json());
+}
+export async function fetchSnapshot(signal: AbortSignal): Promise<Snapshot> {
+  const [devices, mobiles, events, status] = await Promise.all([
+    get('/iot', z.record(z.string(), device), signal),
+    get('/mobiles', z.record(z.string(), position), signal),
+    get('/events', z.array(event), signal), get('/health', health, signal),
+  ]);
+  return { devices, mobiles, events, health: status };
+}
