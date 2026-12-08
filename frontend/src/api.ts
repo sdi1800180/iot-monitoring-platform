@@ -8,7 +8,9 @@ const device = position.extend({
 const event = z.object({ id: z.number(), device });
 const anomaly = z.object({ status:z.enum(['warming_up','ready']), samples:z.number(), window_size:z.number(),
   score:z.number().nullable(), threshold:z.number(), is_anomaly:z.boolean().nullable(),
-  model_version:z.string(), received_at:z.string() });
+  model_version:z.string(), received_at:z.string(),
+  window:z.array(z.object({ received_at:z.string(), temperature:z.number(), smoke:z.number(), gas:z.number(), uv:z.number() })).default([]),
+  feature_errors:z.record(z.string(),z.number()).default({}) });
 const anomalies = z.object({ enabled:z.boolean(), devices:z.record(z.string(),anomaly) });
 export type Anomaly = z.infer<typeof anomaly>;
 const health = z.object({ status: z.string(), storage: z.string(), mqtt: z.string() });

@@ -127,3 +127,13 @@ python -m pytest -q
 ML tests skip when optional dependencies are absent. They check generator
 reproducibility, per-device warmup, gap reset, inference/API separation from risk,
 and exported model inference on independent generated windows.
+
+
+### Inspect an unusual pattern
+
+Click **Unusual pattern** on a sensor card to open its details. The dialog keeps
+an immutable snapshot of the selected result while polling continues: sensor ID,
+receipt time, reconstruction score, threshold, ratio to threshold, per-channel
+standardized reconstruction error, and the 16 raw readings used for that score.
+Channel error shares are descriptive, not causal explanations. Close with the
+Close button, Escape, or the backdrop. Detail snapshots remain memory-only.

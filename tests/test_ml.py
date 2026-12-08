@@ -75,3 +75,19 @@ def test_trained_checkpoint_distinguishes_held_out_spike(tmp_path):
     assert results['normal']['is_anomaly'] is False
     assert results['spike']['is_anomaly'] is True
     assert results['spike']['score'] > results['normal']['score']
+
+
+def test_details_preserve_exact_scored_window(checkpoint):
+    detector = Detector(checkpoint)
+    timestamp = datetime.now(timezone.utc)
+    rows = sequence(42,anomaly='spike')
+    for index,row in enumerate(rows):
+        result = detector.observe(state('s1',row,timestamp+timedelta(seconds=index)))
+    assert len(result['window']) == WINDOW
+    assert result['window'][8]['temperature'] == pytest.approx(float(rows[8,0]))
+    assert result['window'][0]['received_at'] == timestamp.isoformat()
+    assert sum(result['feature_errors'].values())/len(FEATURES) == pytest.approx(result['score'])
+    frozen_window = [dict(row) for row in result['window']]
+    detector.observe(state('s1',rows[-1],timestamp+timedelta(seconds=WINDOW)))
+    assert result['window'] == frozen_window
+    assert detector.results['s1']['window'][0]['received_at'] != frozen_window[0]['received_at']
