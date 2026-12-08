@@ -1,31 +1,61 @@
 # skrFieldWatch
 
-**skrFieldWatch** is an IoT environmental monitoring platform that demonstrates how sensor readings become risk events and user alerts. Simulated sensors publish temperature, smoke, gas, and UV readings over MQTT; a Python/FastAPI backend evaluates them against explicit risk rules, stores medium- and high-risk events in MySQL, and sends MQTT alerts to registered users with their distance from the reporting sensor. A React/TypeScript dashboard displays the latest readings, user locations, and event history, while Docker Compose brings up the application and its supporting services together.
+**skrFieldWatch** is an IoT environmental monitoring platform that turns simulated sensor measurements into risk events, user alerts, and a live dashboard. Sensors publish temperature, smoke, gas, and UV readings over MQTT. A Python/FastAPI backend applies risk rules, stores medium/high-risk events in MySQL, and sends location-aware MQTT alerts. A React/TypeScript frontend displays readings, registered users, and event history. An optional PyTorch autoencoder analyzes sequences of readings for unusual patterns, independently of the risk rules.
 
-This project reimplements and extends a university team project originally built with Java/Spring Boot and Android simulators. It uses synthetic data and coursework risk rules to demonstrate the complete data flow; it is not a validated environmental safety system.
+The project reimplements and extends a university team project originally built with Java/Spring Boot and Android simulators. It uses synthetic data and coursework thresholds; it is a development and learning project, not a validated environmental safety system.
 
-## Run with Docker Compose
+## Features
 
-Requires Docker Desktop. From the repository root:
+- MQTT ingestion with validation, reconnect backoff, and automatic re-subscription.
+- Rule-based risk evaluation and persistent MySQL event history.
+- MQTT alerts containing the reporting sensor, risk level, and user-to-sensor distance.
+- React dashboard with automatic refresh, search, risk filters, and event pagination.
+- Optional PyTorch anomaly detection over 16 consecutive readings per sensor.
+- Clickable **Unusual pattern** details: score, threshold, per-channel reconstruction error, and the exact analyzed readings.
+- Python simulators for sensors, users, and continuous time-series scenarios.
+- Docker Compose startup for backend, MySQL, and Mosquitto, including the built frontend.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    S[Sensor simulators] -->|MQTT readings| B[Mosquitto broker]
+    U[User simulator] -->|MQTT location| B
+    B -->|Subscribed topics| API[Python / FastAPI backend]
+    API --> R[Risk rules]
+    R -->|Medium/high events| DB[(MySQL)]
+    R -->|Risk alerts| B
+    B -->|User alert topic| U
+    API --> AE[Optional PyTorch autoencoder]
+    AE --> A[In-memory anomaly results]
+    W[React / TypeScript dashboard] -->|HTTP GET| API
+    API -->|JSON: state, history, anomaly details| W
+```
+
+MQTT carries device messages and alerts. HTTP endpoints provide data to the dashboard and an alternative way to submit readings. Both ingestion paths use the same application service.
+
+The Docker `backend` container runs FastAPI and serves the **compiled frontend files** at `/dashboard/`. React runs in the browser. Node.js/Vite are used during the image build, not as a frontend server in the runtime container.
+
+## Quick start: Docker Compose
+
+Requires Docker Desktop with Compose. Run from the repository root:
 
 ```sh
+git clone https://github.com/sdi1800180/iot-monitoring-platform.git
+cd iot-monitoring-platform
 cp -n .env.example .env
 docker compose up --build -d --wait
 ```
 
-This builds the React dashboard and Python backend, then starts MySQL, Mosquitto,
-and the backend. Compose waits for healthy MySQL and Mosquitto before starting the
-backend. The backend healthcheck verifies database access and MQTT subscriptions.
+| View | URL |
+| --- | --- |
+| Dashboard | [localhost:8000/dashboard/](http://127.0.0.1:8000/dashboard/) |
+| Interactive API docs | [localhost:8000/docs](http://127.0.0.1:8000/docs) |
+| Service health | [localhost:8000/health](http://127.0.0.1:8000/health) |
 
-- Dashboard: http://127.0.0.1:8000/dashboard/
-- Interactive API: http://127.0.0.1:8000/docs
-- Health: http://127.0.0.1:8000/health
+Compose waits for healthy MySQL and Mosquitto before starting the backend. The backend healthcheck verifies database access and MQTT subscriptions. The first build needs internet access. This base setup has ML **disabled**; see the ML instructions below to enable it.
 
-Stop any manually running backend first (Ctrl+C in its terminal), so port 8000 is
-free and only one backend consumes MQTT readings. The Vite dev server is optional;
-the built dashboard is available directly on port 8000. Existing host simulators
-can keep using localhost:1883. A second backend connected to the same broker can
-produce duplicate events and alerts, even if its HTTP port differs.
+Stop any manually running `uvicorn` first. Use one backend consumer per broker: running a second backend can create duplicate events and alerts, even on a different HTTP port. The Vite dev server is unnecessary when using the built Docker dashboard.
 
 ```sh
 docker compose ps
@@ -33,250 +63,146 @@ docker compose logs -f backend
 docker compose stop
 ```
 
-`docker compose down` removes containers/networks but preserves named data volumes.
-Do not add `-v` unless you intend to delete stored data. Re-run the startup command
-after changing Python/frontend sources; the image contains a source snapshot and
-does not use hot reload. First build requires internet access. Runtime dependencies
-are pinned in `requirements.lock`; test/development dependencies are in
-`requirements-dev.lock`. The Dockerfile uses a Node build stage for the frontend
-and a non-root Python runtime; Node and dev dependencies are absent from runtime.
-`.dockerignore` excludes local credentials, virtualenvs, node_modules and Git data.
+`-d` runs services in the background. `--wait` waits for readiness and then returns the terminal prompt. `Ctrl+C` while following logs stops log viewing, not the containers. Re-run the startup command after source changes to rebuild the image. `docker compose down` removes containers/networks but preserves named volumes; adding `-v` deletes stored volume data.
 
-The backend connects to `mysql:3306` and `mosquitto:1883` on the Compose network.
-`API_PORT`, `MYSQL_PORT`, and `MQTT_PORT` change only published host ports. Container
-credentials come from the MYSQL variables; the localhost `DATABASE_URL` is not
-passed into the container. SQLAlchemy constructs its internal URL safely, including
-passwords with special characters. This setup targets local development, not a
-hardened public deployment. Healthchecks report readiness; they do not automatically
-restart unhealthy containers. Database table creation is not a migration system.
+## Run the sensor and user demo
 
-## Run Python directly (development alternative)
-
-Requires Python 3.10+ (macOS system Python 3.9 is too old). Do not simultaneously
-run the Compose backend. Start only the dependencies:
+Host-side simulators require Python 3.10+ and a virtual environment. Some macOS installations provide Python 3.9 by default; select a newer interpreter if necessary.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-dev.lock
 python -m pip install --no-deps -e .
-cp -n .env.example .env
-docker compose up -d --wait mysql mosquitto
-python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Interactive API documentation: http://127.0.0.1:8000/docs
-
-```sh
-curl -X POST http://127.0.0.1:8000/iot/sensor-1/measurements \
-  -H 'Content-Type: application/json' \
-  -d '{"lat":37.98,"lon":23.73,"smoke":0.2,"gas":10,"temperature":25,"uv":3,"battery":90}'
-curl http://127.0.0.1:8000/iot
-curl http://127.0.0.1:8000/events
-```
-
-## Current endpoints
-
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /health` | Process health and storage mode |
-| `POST /iot/{id}/measurements` | Validate a reading and evaluate risk |
-| `GET /iot` | Latest sensor state |
-| `PUT /mobiles/{id}` | Register/update location with `lat` and `lon` |
-| `GET /mobiles` | Latest mobile locations |
-| `GET /events` | Medium/high-risk samples in ingestion order |
-
-HTTP handlers (`backend/main.py`), validation (`models.py`), risk rules (`risk.py`), and ingestion/state (`service.py`) are separate. MQTT ingestion reuses the same ingestion service.
-
-Risk events are persisted in MySQL using SQLAlchemy and PyMySQL. Only medium/high-risk samples are stored, matching the original coursework. Sensor and mobile latest state is still process-local: restarting clears that state and multiple workers have independent state. Run one worker. MQTT risk notifications are implemented; authentication is not implemented yet. Optional PyTorch pattern analysis is available separately.
-
-Configuration is read from `.env` (environment variables take precedence). `.env.example` contains local development credentials; do not use them for deployment. MySQL binds only to localhost port 3307 to avoid a local 3306 conflict. Credentials containing special characters must be URL-encoded in `DATABASE_URL`.
-
-The initial `risk_events` table is created on application startup. Database failure prevents startup; database failures during requests return HTTP 503. Each database operation uses its own session/transaction, and failed inserts do not update the in-memory device state. Timestamps are stored as UTC with microsecond precision and returned with a UTC offset. Future schema changes require versioned migrations; automatic table creation does not update existing tables.
-
-The Docker named volume preserves data when the container stops. Use `docker compose stop mysql` to stop it; deleting the volume deletes the stored events. If you change initialization credentials after the volume is created, MySQL will retain the original credentials.
-
-## Coursework risk rules
-
-| Smoke | Gas | Temperature | UV | Risk |
-| --- | --- | --- | --- | --- |
-| > 0.14 | > 9.15 | < 50 | < 6 | High |
-| < 0.14 | > 9.15 | < 50 | < 6 | High |
-| > 0.14 | > 9.15 | > 50 | > 6 | High |
-| < 0.14 | < 9.15 | > 50 | > 6 | Medium |
-| Other complete combinations | | | | Low |
-
-These preserve the original behavior for complete readings, including equality falling into the final row. Units and thresholds were not scientifically established by this coursework; these rules are not suitable for real safety decisions.
-
-Missing channels use `null` instead of the original `-100` sentinel. Incomplete readings are rejected with HTTP 422 rather than silently classified as low risk. Invalid coordinates, non-finite numbers, negative smoke/gas/UV, and battery outside 0–100 are rejected. Timestamps record server receipt time in UTC. Every non-low sample creates an event; deduplication is not implemented.
-
-## Tests
-
-```sh
-python -m pytest -q
-```
-
-The default suite uses isolated temporary SQLite databases to test the repository and API without Docker. It does not verify MySQL compatibility. To run the opt-in integration test against a disposable MySQL test database, set `MYSQL_TEST_URL` to its `mysql+pymysql://...` URL and run `python -m pytest tests/test_mysql.py -q`. The integration test creates a uniquely identified event and leaves it in that test database.
-
-## Next milestones
-
-1. Improve delivery reliability (the backend is included in Compose).
-2. Web dashboard.
-3. Validate the optional PyTorch experiment on real sensor data.
-
-## MQTT broker
-
-Mosquitto runs as the `mosquitto` Compose service. Its configuration lives in
-`infra/mosquitto/mosquitto.conf`. On the Mac, clients connect to `127.0.0.1:1883`
-(override the host port with `MQTT_PORT`). Containers on the Compose network
-connect to `mosquitto:1883`. Anonymous access is enabled for local development;
-the host port is bound to loopback. Add authentication/TLS before deployment.
-Persistence uses a named Docker volume; broker logs go to stdout.
-
-To see publish/subscribe in action, open two terminals in this directory.
-Start the subscriber first:
-
-```sh
-docker compose exec mosquitto mosquitto_sub -h 127.0.0.1 -t 'demo/sensor-1' -v
-```
-
-Then publish from the second terminal:
-
-```sh
-docker compose exec mosquitto mosquitto_pub -h 127.0.0.1 -t 'demo/sensor-1' -m '{"temperature":25}' -q 1
-```
-
-The first terminal should display the topic and message. Stop the subscriber
-with Ctrl+C. `docker compose logs mosquitto` shows broker logs.
-The Python backend subscribes to `iot/+` and `mobile/+` at startup. Set
-`MQTT_ENABLED=false` to run HTTP only. `MQTT_HOST` defaults to `127.0.0.1`
-and `MQTT_PORT` to `1883`. `/health` includes MQTT subscription status.
-The network loop runs in a background thread, reconnects with backoff, and
-re-subscribes after reconnection. Run one backend process to avoid duplicate ingestion.
-
-## MQTT message format
-
-Use JSON (this differs from the original Java slash-separated wire format):
-
-- `iot/sensor-1`: `{"lat":37.98,"lon":23.73,"smoke":0.2,"gas":10,"temperature":25,"uv":3,"battery":90}`
-- `mobile/user-1`: `{"lat":37.98,"lon":23.73}`
-
-Device IDs accept letters, digits, underscores, and hyphens, up to 64 characters.
-Messages are limited to 4096 bytes. Invalid messages are logged and discarded
-without stopping the consumer. Database failures are logged and discarded;
-there is no durable application retry queue yet. QoS 1 can deliver duplicates,
-which may produce duplicate events. Offline delivery is not guaranteed because
-this milestone uses a clean MQTT session. Do not retain sensor messages, as
-retained readings can produce repeated events on resubscription.
-
-With the backend running, submit a reading through the real broker:
-
-```sh
-docker compose exec mosquitto mosquitto_pub -h 127.0.0.1 -t iot/sensor-1 -q 1 \
-  -m '{"lat":37.98,"lon":23.73,"smoke":0.2,"gas":10,"temperature":25,"uv":3}'
-curl http://127.0.0.1:8000/iot
-curl http://127.0.0.1:8000/events
-```
-
-Run the opt-in end-to-end test with both services running:
-
-```sh
-MQTT_INTEGRATION=true python -m pytest tests/test_mqtt_integration.py -q
-```
-
-It checks that invalid messages do not stop ingestion, that sensor/mobile state
-reaches the API, and that the risk event survives application restart in MySQL.
-It leaves one uniquely named test event in the configured database.
-
-## Sensor simulator
-
-Start the backend and Docker services first, then in another terminal:
-
-```sh
-source .venv/bin/activate
-python -m simulators.sensor
-```
-
-It immediately publishes a low-risk sample, then medium and high, cycling every
-10 seconds until Ctrl+C. Values are synthetic and chosen to exercise the existing
-coursework rules; they do not represent calibrated sensors. Battery is fixed at 95.
-
-For three samples one second apart:
-
-```sh
-python -m simulators.sensor --device-id sensor-1 --scenario cycle --count 3 --interval 1 --seed 42
-```
-
-Use `--scenario low`, `medium`, or `high` for a fixed scenario. `--lat` and `--lon`
-set the sensor location. `--host` and `--port` override MQTT environment settings.
-`--count 0` runs indefinitely. `python -m simulators.sensor --help` lists options.
-
-Readings are JSON on `iot/{device-id}`, QoS 1, without retention. Console output
-means the broker acknowledged the publish, not that the backend committed it.
-Confirm processing through `GET /iot` and `GET /events`. A three-sample cycle
-produces two risk events and leaves the latest state at high risk.
-If the broker cannot connect/acknowledge within 10 seconds, the simulator exits
-with an error instead of silently reporting success. It must be restarted after
-that timeout. The opt-in MQTT integration suite also runs the actual simulator CLI.
-
-
-## User simulator and alerts
-
-With the backend running, start the user simulator in another terminal before
-starting the sensor simulator:
+Keep the Docker services running. In one terminal, register a user and listen for alerts:
 
 ```sh
 source .venv/bin/activate
 python -m simulators.user --user-id user-1 --lat 37.981 --lon 23.731
 ```
 
-It subscribes to `mobile/user-1/alerts` and publishes its fixed location to
-`mobile/user-1` immediately and every 10 seconds. `--interval` changes that period;
-`--duration 30` stops after approximately 30 seconds; otherwise stop with Ctrl+C.
-It re-subscribes after reconnection. A subscription/connection failure lasting
-10 seconds exits with an error. It models a stationary user, not real GPS tracking.
-
-Start a sensor in a third terminal:
+In another terminal, send sensor measurements:
 
 ```sh
 source .venv/bin/activate
-python -m simulators.sensor --scenario cycle --interval 3
+python -m simulators.sensor --device-id sensor-1 --scenario cycle --interval 3
 ```
 
-For every medium/high reading, the backend first commits the event to MySQL,
-then queues a JSON alert to each registered user's alert topic. This also applies
-to readings submitted through HTTP when MQTT is enabled. Low-risk readings do not
-send alerts. Alert topics are separate from location topics, avoiding a feedback loop.
-The user terminal prints `ALERT` followed by `sensor_id`, `risk_level`,
-`distance_meters`, and the reading's `received_at` timestamp.
+The sensor cycles through **low → medium → high** risk scenarios. The user prints `LOCATION` updates and receives `ALERT` messages for medium/high readings. The dashboard shows the latest readings and persisted events.
 
-Distance is the great-circle distance to the reporting sensor using the Haversine
-formula and a 6,371,000-meter Earth radius. Unlike the original project's ad hoc
-multi-sensor midpoint, it does not estimate an incident center. All registered
-users are notified regardless of distance. Locations currently have no expiry or
-unregister mechanism; a stopped user remains registered until backend restart.
-Each non-low sample can generate another alert. Alerts are not retained, and
-there is no offline replay, deduplication, or durable retry/outbox yet. A publish
-failure is logged and does not undo the committed event. Queuing a notification
-does not prove a user received it.
+- Sensor: `--scenario low|medium|high|cycle`, `--count 3` for a finite run, `--seed 42` for reproducible values; count defaults to unlimited.
+- User: fixed location, published every 10 seconds by default; `--duration 30` stops after approximately 30 seconds.
+- Both simulators support `--host`, `--port`, and `--interval`. Stop them with **Ctrl+C**.
+- Broker acknowledgement confirms message delivery to the broker, not successful backend processing. Verify processing through the dashboard or API.
 
-The opt-in integration suite runs both actual simulator CLIs and verifies that a
-user receives a high-risk alert with the correct sensor ID and distance.
+Alerts go to **all registered users**, regardless of distance. Distance uses the Haversine formula to the reporting sensor, not an estimated incident center. Locations do not expire, so a stopped user remains registered until backend restart. Low-risk samples do not generate alerts.
 
+## PyTorch anomaly detection
 
-## React / TypeScript dashboard
+This feature uses a small **autoencoder trained from scratch** with the open-source PyTorch library. It does not use a pretrained model, LLM, RAG, or OCR.
 
-The frontend lives in `frontend/`: React, strict TypeScript, Vite, and Zod runtime
-validation of API responses. No mock readings are embedded. It polls `/health`,
-`/iot`, `/mobiles`, and `/events` every 3 seconds, without overlapping refreshes.
-Failed requests preserve the last successful snapshot with an error banner.
-Requests time out after 8 seconds; polling retries automatically. Pause, manual
-refresh, sensor search, risk filtering, and client-side event pagination are available.
-The current API returns all events, so pagination does not yet reduce database
-or network load. Dashboard totals and readings come from separate requests and
-are not an atomic snapshot. User locations and sensor state remain process-local.
+| Aspect | Implementation |
+| --- | --- |
+| Input | 16 ordered readings × 4 channels = 64 values |
+| Network | 64 → 32 → 8 → 32 → 64, ReLU hidden layers |
+| Training | Normal synthetic sequences; Adam optimizer and reconstruction MSE |
+| Scaling | Per-feature mean/std fitted only on training data |
+| Score | Mean squared reconstruction error of the standardized window |
+| Threshold | 99th percentile of scores on separate normal validation data |
+| Evaluation | Separate generated normal, spike, drift, and stuck-sensor sequences; statistical baseline |
 
-Development (Node.js 20.19+ or 22.12+), with FastAPI running on port 8000:
+**Risk and anomaly are different outputs.** `riskLevel` comes from explicit coursework rules. The model's score indicates departure from its learned synthetic normal patterns. An unusual pattern does not itself create a risk event or MQTT alert, and may appear alongside `LOW_RISK`.
+
+### Train and enable the model
+
+With the host virtual environment active:
+
+```sh
+python -m pip install -r requirements-ml.lock
+python -m ml.train
+docker compose -f docker-compose.yml -f docker-compose.ml.yml up --build -d --wait
+```
+
+Training produces `ml/artifacts/autoencoder.pt` and `ml/artifacts/evaluation.json`. The weights are ignored by Git and must be generated after cloning. The ML Compose override installs optional dependencies and mounts the artifact directory read-only. Use both Compose files for subsequent ML rebuilds. An explicitly configured missing/incompatible checkpoint prevents startup.
+
+To return to the base setup:
+
+```sh
+docker compose -f docker-compose.yml up --build -d --wait
+```
+
+### Try a spike
+
+With the ML-enabled stack running, open the dashboard and run:
+
+```sh
+python -m simulators.timeseries --device-id spike-demo --scenario spike --count 64 --interval 1
+```
+
+The first 16 readings fill the model window. A brief spike is injected at sample 33; a subsequent refresh should show **Unusual pattern**. The indication can persist while the spike remains inside the rolling window. Use `--scenario normal`, `drift`, or `stuck` with different device IDs to compare behaviors.
+
+Click **Unusual pattern** to inspect a fixed snapshot containing the sensor ID, time, score, threshold, ratio to threshold, per-channel reconstruction error, and all 16 analyzed readings. Channel error shares describe the model error; they are not causal explanations. Close with the Close button, Escape, or the backdrop.
+
+The existing low/medium/high simulator intentionally jumps between operating regimes and may look anomalous to this narrowly trained model. Use the time-series simulator to demonstrate learned normal behavior.
+
+See the [ML experiment guide](ml/README.md) and [recorded evaluation](ml/artifacts/evaluation.json) for exact splits, metrics, baseline, and limitations. Strong results on this simple synthetic generator **do not establish real-world accuracy**. Real sensor validation, different operating regimes, resampling, and drift monitoring remain future work.
+
+## HTTP API and MQTT topics
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Database connectivity and MQTT subscription status |
+| `GET /iot` | Latest sensor state and rule-based risk |
+| `GET /mobiles` | Registered user locations |
+| `GET /events` | Persisted medium/high-risk events, in ingestion order |
+| `GET /anomalies` | ML enabled status and latest per-sensor results/details |
+| `POST /iot/{id}/measurements` | Alternative HTTP measurement ingestion |
+| `PUT /mobiles/{id}` | Alternative HTTP user-location update |
+
+The dashboard polls the five GET endpoints every 3 seconds. It validates responses with Zod, preserves the last successful snapshot on errors, and supports pausing and manual refresh. HTTP ingestion and MQTT ingestion call the same service.
+
+| MQTT topic | Direction | Example payload |
+| --- | --- | --- |
+| `iot/sensor-1` | Sensor → backend | `{"lat":37.98,"lon":23.73,"smoke":0.2,"gas":10,"temperature":25,"uv":3,"battery":95}` |
+| `mobile/user-1` | User → backend | `{"lat":37.981,"lon":23.731}` |
+| `mobile/user-1/alerts` | Backend → user | `sensor_id`, `risk_level`, `distance_meters`, `received_at` |
+
+The backend subscribes to `iot/+` and `mobile/+`; alert topics are separate to prevent feedback loops. IDs use 1–64 letters, digits, underscores, or hyphens. JSON payloads are limited to 4,096 bytes. Invalid messages are logged/discarded. Publishers use QoS 1 without retention; duplicate delivery is possible.
+
+## Repository structure
+
+```text
+backend/                 FastAPI, validation, risk rules, MQTT, persistence, alerts
+frontend/                React, TypeScript, Vite, Zod, anomaly details dialog
+simulators/              Sensor, user, and time-series MQTT clients
+ml/
+  data.py                Synthetic sequence generation
+  model.py               Autoencoder architecture
+  train.py               Training, calibration, evaluation, checkpoint export
+  detector.py            Rolling per-sensor inference and detail snapshots
+  artifacts/             Trained weights (ignored) and recorded evaluation
+infra/mosquitto/          Broker configuration
+tests/                   API, simulator, persistence, MQTT, and ML tests
+Dockerfile               Frontend build stage and non-root Python runtime
+docker-compose.yml       Base backend/MySQL/Mosquitto stack
+docker-compose.ml.yml    Optional ML override
+```
+
+## Local development
+
+For Python development, use the virtualenv setup above. Stop the Compose backend first, then run only its dependencies and one local backend:
+
+```sh
+docker compose stop backend
+docker compose up -d --wait mysql mosquitto
+python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+For ML-enabled local Python, install/train as above and prefix the last command with `ANOMALY_MODEL_PATH=ml/artifacts/autoencoder.pt`.
+
+Frontend development requires Node.js 20.19+ or 22.12+:
 
 ```sh
 cd frontend
@@ -284,30 +210,38 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173/dashboard/ . Vite proxies API requests to FastAPI,
-avoiding cross-origin configuration. Keep the frontend server running while using
-this URL. For a build served directly by FastAPI:
+Open [localhost:5173/dashboard/](http://127.0.0.1:5173/dashboard/). Vite proxies API requests to port 8000. `npm run build` performs strict TypeScript checking and builds static files; `npm run typecheck` checks types only. Restart local FastAPI after the first build to activate its `/dashboard` mount. Rebuild the Docker image to update the container's frontend.
+
+## Tests
+
+With development dependencies installed:
 
 ```sh
-cd frontend
-npm run build
+python -m pytest -q
+npm run build --prefix frontend
 ```
 
-Restart FastAPI after the first build, then visit
-http://127.0.0.1:8000/dashboard/ . The static mount is enabled at application creation
-only when `frontend/dist` exists. API URLs stay unchanged. `npm run build` runs
-strict type checking before bundling; `npm run typecheck` runs only type checking.
-Built files and `node_modules` are ignored; `package-lock.json` is tracked for
-reproducible installs. Rebuild after frontend source changes for FastAPI hosting.
+Default persistence/API tests use isolated temporary SQLite databases. ML tests run when optional Torch/NumPy dependencies are installed and otherwise skip. Real service tests are opt-in:
 
+```sh
+# Requires local MySQL/Mosquitto and the configured .env.
+MQTT_INTEGRATION=true python -m pytest tests/test_mqtt_integration.py -q
 
-## Optional PyTorch anomaly detection
+# Point this at a disposable test database, using its own credentials.
+MYSQL_TEST_URL='mysql+pymysql://USER:PASSWORD@HOST:PORT/TEST_DATABASE' \
+  python -m pytest tests/test_mysql.py -q
+```
 
-A window-based autoencoder can analyze 16 consecutive sensor readings and expose
-an anomaly score separately from the rule-based risk level. It is trained and
-evaluated on synthetic time series, with independent train/validation/test
-sequences and a statistical baseline. No real-world detection accuracy is claimed.
-The base Docker setup keeps this feature disabled. See [the ML experiment guide](ml/README.md)
-for training, results, limitations, the time-series simulator, and the optional
-ML-enabled Docker Compose command. Scores are visible at `GET /anomalies` and in
-the dashboard when a trained model is explicitly enabled.
+The MQTT integration tests create their own backend consumers; stop the normal Compose backend first while keeping MySQL/Mosquitto running. Tests leave uniquely named events in the configured database. ML tests check warmup, device isolation, gap reset, trained inference, separation from risk rules, and consistency of detail snapshots.
+
+## Configuration and current limits
+
+- Copy `.env.example` to `.env`; `.env` is ignored. Example credentials are for local development. Environment variables take precedence for Python configuration.
+- Host defaults: API `8000`, MySQL `3307`, MQTT `1883`, all published on loopback. `API_PORT`, `MYSQL_PORT`, and `MQTT_PORT` change published ports. Container connections use `mysql:3306` and `mosquitto:1883`; the host's `DATABASE_URL` is not passed into the backend container.
+- Use URL-encoded credentials in a manually supplied `DATABASE_URL`. Compose builds the internal SQLAlchemy URL from MYSQL variables. Existing MySQL volumes retain their original initialization credentials.
+- MySQL persists only medium/high-risk samples, not all readings. Latest device states, user locations, ML buffers, and anomaly details live in memory and reset on backend restart. Keep one backend worker.
+- ML assumes a consistent sampling interval per stream. It scores ordered values, not timestamp intervals. A gap longer than 30 seconds resets the 16-sample window.
+- MQTT sessions are clean; offline replay is not guaranteed. Database/message failures and failed alert publication have no durable retry/outbox. Events/alerts are not deduplicated.
+- Event pagination is client-side: `/events` returns all history. Dashboard requests do not form an atomic snapshot. Server-side pagination and bounded retention are future improvements.
+- Mosquitto permits anonymous local access. API authentication, broker authentication/TLS, versioned database migrations, expired-location handling, and distance-based alert filtering are not implemented.
+- Risk thresholds and their strict equality behavior are preserved from the coursework in [`backend/risk.py`](backend/risk.py). They have no established scientific validity or physical-unit specification. Incomplete readings are rejected instead of classified as low risk.
