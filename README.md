@@ -15,6 +15,18 @@ The project reimplements and extends a university team project originally built 
 - Python simulators for sensors, users, and continuous time-series scenarios.
 - Docker Compose startup for backend, MySQL, and Mosquitto, including the built frontend.
 
+## Screenshots
+
+Dashboard with sensor readings, anomaly status, and persisted event history:
+
+![skrFieldWatch dashboard with sensor readings and risk event history](docs/screenshots/dashboard.jpg)
+
+Anomaly details with reconstruction score, threshold, and channel error breakdown:
+
+![Unusual pattern detail dialog showing the score and per-channel reconstruction errors](docs/screenshots/anomaly-details.jpg)
+
+Screenshots show simulated data from the local development environment.
+
 ## Architecture
 
 ```mermaid
